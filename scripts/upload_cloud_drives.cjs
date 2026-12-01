@@ -253,8 +253,8 @@ async function create139Folder(cdp, folderName) {
   await sleep(900);
   await cdp.send('Runtime.evaluate', {
     expression: `(() => {
-      const inp = Array.from(document.querySelectorAll('input'))
-        .find(i => i.type !== 'file' && i.type !== 'checkbox' && i.getBoundingClientRect().width > 0);
+      const inp = document.querySelector('input.new-input') ||
+        (document.activeElement && document.activeElement.tagName === 'INPUT' ? document.activeElement : null);
       if (inp) {
         inp.focus();
         const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
