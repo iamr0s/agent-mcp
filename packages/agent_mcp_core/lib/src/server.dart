@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
@@ -41,11 +42,18 @@ String negotiateMcpProtocolVersion(String? clientRequested) {
 class _SseSession {
   final String sessionId;
   final StreamController<List<int>> controller;
+  final DateTime createdAt = DateTime.now();
   _SseSession(this.sessionId, this.controller);
 
   void sendEvent(String event, String data) {
     if (controller.isClosed) return;
-    controller.add(utf8.encode('event: $event\ndata: $data\n\n'));
+    try {
+      controller.add(utf8.encode('event: $event\ndata: $data\n\n'));
+    } catch (_) {
+      if (!controller.isClosed) {
+        unawaited(controller.close());
+      }
+    }
   }
 }
 
@@ -371,6 +379,7 @@ class McpServerEngine {
     final policy = getEffectivePolicy(config);
     final argSummary = formatCallArgs(args);
     final safeArgs = redactArgs(args);
+    final eventArgs = truncateArgsForEvent(safeArgs);
 
     McpLogger.instance.info(
       '[TOOL CALL] [${policy.profileName}] ${spec.name}($argSummary)',
@@ -384,7 +393,7 @@ class McpServerEngine {
       'tool': spec.name,
       'source': policy.profileName,
       'source_host': policy.host,
-      'args': safeArgs,
+      'args': eventArgs,
       'summary': argSummary.isEmpty ? '(无参数)' : argSummary,
     });
 
@@ -403,7 +412,7 @@ class McpServerEngine {
         'source': policy.profileName,
         'source_host': policy.host,
         'ms': 0.0,
-        'args': safeArgs,
+        'args': eventArgs,
         'result': denyMsg,
         'summary': denyMsg,
       });
@@ -440,7 +449,7 @@ class McpServerEngine {
           'source': policy.profileName,
           'source_host': policy.host,
           'ms': elapsedMs,
-          'args': safeArgs,
+          'args': eventArgs,
           'result': summaryText,
           'summary': summaryText,
         });
@@ -482,7 +491,7 @@ class McpServerEngine {
           'source': policy.profileName,
           'source_host': policy.host,
           'ms': elapsedMs,
-          'args': safeArgs,
+          'args': eventArgs,
           'result': summaryText,
           'summary': summaryText,
         });
@@ -518,7 +527,7 @@ class McpServerEngine {
         'source': policy.profileName,
         'source_host': policy.host,
         'ms': elapsedMs,
-        'args': safeArgs,
+        'args': eventArgs,
         'result': resultText.length > 4000
             ? '${resultText.substring(0, 4000)}\n... (total ${resultText.length} chars)'
             : resultText,
@@ -550,7 +559,7 @@ class McpServerEngine {
         'source': policy.profileName,
         'source_host': policy.host,
         'ms': elapsedMs,
-        'args': safeArgs,
+        'args': eventArgs,
         'result': '$e',
         'summary': '$e',
       });
@@ -1196,7 +1205,16 @@ class McpServerEngine {
         if (!ctrl.isClosed) ctrl.close();
       };
       keepAlive = Timer.periodic(const Duration(seconds: 20), (_) {
-        if (!ctrl.isClosed) ctrl.add(utf8.encode(': ping\n\n'));
+        if (ctrl.isClosed) {
+          keepAlive?.cancel();
+          return;
+        }
+        try {
+          ctrl.add(utf8.encode(': ping\n\n'));
+        } catch (_) {
+          keepAlive?.cancel();
+          if (!ctrl.isClosed) unawaited(ctrl.close());
+        }
       });
       ctrl.add(utf8.encode(': streamable-http-ready\n\n'));
       return Response.ok(
@@ -1219,7 +1237,9 @@ class McpServerEngine {
     final rawBody = await request.readAsString();
     dynamic decoded;
     try {
-      decoded = jsonDecode(rawBody);
+      decoded = rawBody.length > 16384
+          ? await Isolate.run(() => jsonDecode(rawBody))
+          : jsonDecode(rawBody);
     } catch (_) {
       return Response(
         400,
@@ -1287,10 +1307,19 @@ class McpServerEngine {
     return Response(400, body: 'Invalid JSON-RPC payload');
   }
 
+  static const int _maxSseSessions = 32;
+
   Response _handleSseConnect(
     Request request,
     Map<String, _SseSession> sessions,
   ) {
+    while (sessions.length >= _maxSseSessions) {
+      final oldestKey = sessions.keys.first;
+      final oldest = sessions.remove(oldestKey);
+      if (oldest != null && !oldest.controller.isClosed) {
+        unawaited(oldest.controller.close());
+      }
+    }
     final sid = randomHex(12);
     final ctrl = StreamController<List<int>>();
     final session = _SseSession(sid, ctrl);
@@ -1303,7 +1332,18 @@ class McpServerEngine {
       if (!ctrl.isClosed) ctrl.close();
     };
     keepAlive = Timer.periodic(const Duration(seconds: 18), (_) {
-      if (!ctrl.isClosed) ctrl.add(utf8.encode(': ping\n\n'));
+      if (ctrl.isClosed) {
+        keepAlive?.cancel();
+        sessions.remove(sid);
+        return;
+      }
+      try {
+        ctrl.add(utf8.encode(': ping\n\n'));
+      } catch (_) {
+        keepAlive?.cancel();
+        sessions.remove(sid);
+        if (!ctrl.isClosed) unawaited(ctrl.close());
+      }
     });
 
     session.sendEvent('endpoint', '/messages?session_id=$sid');
@@ -1339,7 +1379,9 @@ class McpServerEngine {
     final rawBody = await request.readAsString();
     dynamic decoded;
     try {
-      decoded = jsonDecode(rawBody);
+      decoded = rawBody.length > 16384
+          ? await Isolate.run(() => jsonDecode(rawBody))
+          : jsonDecode(rawBody);
     } catch (_) {
       return Response(400, body: 'Invalid JSON');
     }
@@ -1380,6 +1422,7 @@ class McpServerEngine {
       shared: false,
     );
     server.autoCompress = false; // Crucial: never GZip-buffer SSE streams!
+    server.idleTimeout = const Duration(seconds: 65);
     McpLogger.instance.info(
       'Agent MCP ready on http://${config.host}:${config.port} -> /mcp (Streamable HTTP), /sse (SSE), /dashboard (Web UI)',
     );
@@ -1413,6 +1456,7 @@ class McpServerEngine {
           shared: false,
         );
         srv.autoCompress = false; // Crucial: never GZip-buffer SSE streams!
+        srv.idleTimeout = const Duration(seconds: 65);
         servers.add(srv);
       } catch (e) {
         lastErr = e;

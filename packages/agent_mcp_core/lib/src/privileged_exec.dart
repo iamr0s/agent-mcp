@@ -483,7 +483,7 @@ class PrivFs {
     if (await useBridgeForPath(targetPath)) {
       return PrivilegedExecutor.instance.fsReadBytes(targetPath);
     }
-    return File(targetPath).readAsBytesSync();
+    return await File(targetPath).readAsBytes();
   }
 
   /// Opens a zero-buffering read stream for [targetPath] over optional [start]..[end]
@@ -518,9 +518,9 @@ class PrivFs {
     }
     final f = File(targetPath);
     if (createParents) {
-      f.parent.createSync(recursive: true);
+      await f.parent.create(recursive: true);
     }
-    f.writeAsBytesSync(bytes, flush: true);
+    await f.writeAsBytes(bytes, flush: false);
     return bytes.length;
   }
 

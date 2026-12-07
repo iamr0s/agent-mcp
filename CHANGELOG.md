@@ -1,5 +1,25 @@
 # Changelog
 
+## [v3.5.10] — Desktop Anti-Freeze Hardening (Bounded Activity Payloads, Async File IO, Strict Win32 Job Guard & SSE Resilience)
+
+### 中文更新说明
+
+- **彻底根治大 Payload 与并发调用场景下的桌面端 UI 假死 / 卡死**：
+  - **事件总线与活动日志参数裁剪**：新增 `truncateArgsForEvent()`，对进入 `StructuredEventBus` 的工具参数进行上限裁剪（单字符串默认 1200 字符预览 + 总行数/总字符数标注），彻底杜绝 45KB+ `create_file` 原文重复塞入内存历史与全量搜索索引；桌面端事件合批节流放宽至 `150ms`。
+  - **活动详情面板懒加载与缓存**：右侧分屏详情面板改为仅在切换到 `Raw JSON` 标签页时才惰性格式化 JSON；代码预览区（`_StructuredCodeSheet`）语法高亮阈值调整为 8000 字符并缓存 `TextSpan`，同时对超长预览增加 240 行渲染上限，避免主线程布局/光栅化卡顿。
+  - **主 Isolate 同步 IO 异步化与大 JSON 后台解析**：将 `PrivFs.readBytes`、`PrivFs.writeBytes` 改为全异步读写（去掉阻塞 NTFS/Defender 的同步 `writeAsBytesSync(..., flush: true)`），`McpLogger` 改用缓冲 `IOSink` 异步落盘；超过 16KB 的 JSON-RPC 请求体自动通过 `Isolate.run` 在后台解析。
+  - **Windows 子进程树严格托管与管道合批**：`Win32ProcessJobGuard` 移除 `BREAKAWAY_OK`（改为纯 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`），防止 `cmd.exe -> python.exe` 等孙进程逃逸成为孤儿进程；`ProcessManager` 对 `stdout/stderr` 管道增加 `50ms` 字节合批与单行 `4KB` 截断，避免高频日志流抢占主线程。
+  - **HTTP / SSE 长连接兜底**：为 `HttpServer` 统一设置 `65s` `idleTimeout`，限制历史 SSE 最大并发会话数并淘汰最旧连接，为所有 SSE 心跳与事件推送增加异常保护。
+
+### English Release Notes
+
+- **Eliminate Desktop UI Freezes Under Large Payloads & Concurrent Tool Calls**:
+  - **Bounded Activity Event Payloads**: Added `truncateArgsForEvent()` so `StructuredEventBus` stores compact previews instead of full 45KB+ `create_file` bodies; widened UI event batching to `150ms` and capped search-blob indexing size.
+  - **Lazy Inspector JSON & Cached Syntax Highlighting**: Raw JSON pretty-printing now runs lazily only when the `Raw JSON` tab is active; `_StructuredCodeSheet` caches syntax-highlighted `TextSpan`s, lowers regex highlighting threshold to 8,000 chars, and caps preview lines to 240.
+  - **Async File IO & Background JSON Decoding**: Replaced synchronous `readAsBytesSync`/`writeAsBytesSync(flush: true)` in `PrivFs` with async IO, switched `McpLogger` file output to buffered `IOSink`, and offloaded >16KB JSON-RPC `jsonDecode` to `Isolate.run`.
+  - **Strict Win32 Job Guard & 50ms Pipe Coalescing**: Removed `BREAKAWAY_OK` from `Win32ProcessJobGuard` (`0x2000` pure `KILL_ON_JOB_CLOSE`) to stop orphan child trees, and added 50ms `BytesBuilder` coalescing + 4KB line cap on `ProcessManager` streams.
+  - **HTTP/SSE Resilience**: Added `65s` `idleTimeout`, capped concurrent legacy SSE sessions (`32`), and guarded all SSE sink writes against closed-stream errors.
+
 ## [v3.5.9] — Android Root-Free Shizuku/Root Tunnel Execution (`playitd` & `cloudflared` `/data/local/tmp` Auto-Staging)
 
 ### 中文更新说明

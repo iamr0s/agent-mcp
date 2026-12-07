@@ -517,8 +517,15 @@ class DashboardHandler {
         }
       });
       pingTimer = Timer.periodic(const Duration(seconds: 15), (_) {
-        if (!ctrl.isClosed) {
+        if (ctrl.isClosed) {
+          pingTimer?.cancel();
+          return;
+        }
+        try {
           ctrl.add(utf8.encode(': ping\n\n'));
+        } catch (_) {
+          pingTimer?.cancel();
+          if (!ctrl.isClosed) unawaited(ctrl.close());
         }
       });
       // Send initial comment immediately so browser EventSource marks open
