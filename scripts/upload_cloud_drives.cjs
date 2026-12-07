@@ -307,6 +307,22 @@ async function click139TableFolder(cdp, folderName) {
     await sleep(120);
     await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
     await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+    await sleep(300);
+    const mid = await get139Breadcrumb(cdp);
+    if (mid[mid.length - 1] !== folderName) {
+      await cdp.send('Runtime.evaluate', {
+        returnByValue: true,
+        expression: `(() => {
+          const el = Array.from(document.querySelectorAll('span, a, div, p')).find(e => {
+            if (e.closest('.document_title') || e.children.length !== 0) return false;
+            if ((e.textContent || '').trim() !== ${JSON.stringify(folderName)}) return false;
+            const r = e.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 && r.left > 180 && r.left < 750 && r.top > 155;
+          });
+          if (el) el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+        })()`,
+      });
+    }
     for (let w = 0; w < 8; w++) {
       await sleep(500);
       const after = await get139Breadcrumb(cdp);
