@@ -1,5 +1,25 @@
 # Changelog
 
+## [v3.5.11] — Web MCP Icon & CORP Compliance, Compact `tools/list`, Strict `S256` PKCE & About Page Layout Fix
+
+### 中文更新说明
+
+- **Web 端 MCP 图标与协议载荷大幅优化**：
+  - **同源 HTTPS PNG 优先（`54 KB → <1 KB`）**：在公网 `https://` 域名下，`serverInfo.icons` 与 `/.well-known/mcp.json` 优先返回同源 HTTPS PNG/SVG 链接（`icon-128.png` → `icon-192.png` → `icon.png` → `icon.svg`），适配 Gemini / ChatGPT 等 Web 宿主端图片代理与 CSP 策略；本地 `localhost`/stdio 仍保留轻量 `data:` 兜底。
+  - **`tools/list` 瘦身（省去 ~160 KB 重复 Base64）**：工具列表不再把 7KB Base64 图标重复粘贴到全部 22 个内置工具上，公网模式仅附 1 条同源 `icon-48.png` 短链，本地模式直接继承 `serverInfo.icons`。
+  - **补齐浏览器跨源资源头与 OAuth 2.1 规范**：统一为 CORS 响应追加 `Cross-Origin-Resource-Policy: cross-origin`；OAuth 元数据 `code_challenge_methods_supported` 收敛为规范要求的 `['S256']`。
+- **修复「关于与更新」页窄窗文字挤压成竖排的问题**：
+  - 按右侧按钮数量动态抬高上下折叠阈值（4 按钮 `< 860px`、3 按钮 `< 720px` 自动换行），并在宽屏单行模式下限制按钮区最大宽度（`52%`），彻底杜绝任何窗宽下应用名称与副标题被挤成一列字。
+
+### English Release Notes
+
+- **Web MCP Icon, CORP & Handshake Payload Optimization**:
+  - **Same-Origin HTTPS PNG First (`54 KB → <1 KB`)**: Over public `https://` origins, `serverInfo.icons` and `/.well-known/mcp.json` now prioritize compact same-origin HTTPS PNG/SVG URLs (`icon-128.png`, `icon-192.png`, `icon.png`, `icon.svg`) for Web client CSP/image-proxy compatibility, retaining compact `data:` URIs only for `localhost`/stdio.
+  - **Slim `tools/list` (~160 KB Saved)**: Stopped repeating 7KB Base64 icons across all 22 tools; HTTPS hosts emit a single lightweight `/icon-48.png` URL and local hosts inherit `serverInfo.icons`.
+  - **CORP Header & Strict OAuth 2.1 PKCE**: Added `Cross-Origin-Resource-Policy: cross-origin` to `_withCors` responses and narrowed `code_challenge_methods_supported` to `['S256']`.
+- **Fix About & Update Header Text Squeezing**:
+  - Dynamically raise the stacked-layout breakpoint based on visible action button count (`< 860px` for 4 buttons, `< 720px` for 3) and cap the single-row action bar to `52%` width so the title and subtitle never collapse into a narrow vertical column.
+
 ## [v3.5.10] — Desktop Anti-Freeze Hardening (Bounded Activity Payloads, Async File IO, Strict Win32 Job Guard & SSE Resilience)
 
 ### 中文更新说明
