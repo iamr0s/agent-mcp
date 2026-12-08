@@ -832,7 +832,10 @@ class _ServiceSetupPageState extends State<ServiceSetupPage>
           ),
           child: LayoutBuilder(
             builder: (ctx, box) {
-              final isNarrow = box.maxWidth < 480;
+              final actionCount = 2 +
+                  (widget.onOpenOnboardingWizard != null ? 1 : 0) +
+                  (latest != null && matchedChannels.isNotEmpty ? 1 : 0);
+              final isNarrow = box.maxWidth < (actionCount >= 4 ? 860 : 720);
               final badge = Stack(
                 clipBehavior: Clip.none,
                 children: [
@@ -978,12 +981,18 @@ class _ServiceSetupPageState extends State<ServiceSetupPage>
                 );
               }
               return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   badge,
                   const SizedBox(width: 16),
                   metaCol,
                   const SizedBox(width: 14),
-                  actionsWrap,
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: box.maxWidth * 0.52,
+                    ),
+                    child: actionsWrap,
+                  ),
                 ],
               );
             },
