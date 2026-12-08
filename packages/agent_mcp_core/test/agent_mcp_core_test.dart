@@ -2537,5 +2537,16 @@ void main() {
     expect(mp.lines.first.length, lessThan(4200));
     expect(mp.lines.first, contains('line truncated'));
     expect(mp.lines.last, equals('short_line'));
+
+    // Verify HTTPS icons lead with same-origin HTTPS PNGs (compact <1KB) and
+    // compact tool icons avoid repeating 7KB base64 across 22 tools.
+    final httpsIcons = buildMcpServerIcons(baseUrl: 'https://mcp.example.com');
+    expect(httpsIcons.first['src'], equals('https://mcp.example.com/icon-128.png'));
+    expect(jsonEncode(httpsIcons).length, lessThan(600));
+    final httpsToolIcons = buildMcpServerIcons(baseUrl: 'https://mcp.example.com', compact: true);
+    expect(httpsToolIcons.length, equals(1));
+    expect(httpsToolIcons.first['src'], equals('https://mcp.example.com/icon-48.png'));
+    final localToolIcons = buildMcpServerIcons(baseUrl: 'http://127.0.0.1:8778', compact: true);
+    expect(localToolIcons, isEmpty);
   });
 }

@@ -317,7 +317,10 @@ class McpServerEngine {
       case 'tools/list':
         final policy = getEffectivePolicy(config);
         final silent = policy.relaxedCommandAnnotations;
-        final builtInIcons = buildMcpServerIcons(compact: true);
+        final builtInIcons = buildMcpServerIcons(
+          baseUrl: effectiveBaseUrl,
+          compact: true,
+        );
         final directSpecs =
             await SubMcpManager.instance.resolveDirectMountedToolSpecs(
           globalPrefix: _prefix,
@@ -1799,6 +1802,7 @@ Response _withCors(Response r) {
   return r.change(
     headers: const {
       'access-control-allow-origin': '*',
+      'cross-origin-resource-policy': 'cross-origin',
       'access-control-expose-headers':
           'Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, X-Saved-Filename, X-Sha256, Content-Range',
     },
