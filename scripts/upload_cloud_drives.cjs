@@ -2,19 +2,17 @@
 /**
  * Automated 4-Cloud-Drive Structured Folder Uploader & Verifier for Agent MCP via CDP.
  *
- * Follows the user-established golden workflow:
+ * Follows the user-established versioned golden workflow:
  *   1. Open the target `Agent MCP` folder directly in the logged-in Edge browser (:9222).
  *   2. Organize only the 18 formal release packages (excluding `SHA256SUMS.txt`) into
- *      `windows/`, `macos/`, `linux/`, `android/` -> `x64/`, `arm64/`, etc.
- *   3. Upload via native `<input type="file" webkitdirectory>` or native Windows Explorer
- *      Clipboard (`Set-Clipboard -Path`) + `Ctrl+V` paste onto the dropzone.
- *   4. Always hard-refresh (`Page.reload({ ignoreCache: true })`) all 4 tabs at the end
- *      and recursively verify all 18 persisted files across the OS/arch subfolders.
+ *      `<tag>/windows/`, `<tag>/macos/`, `<tag>/linux/`, `<tag>/android/` -> `x64/`, `arm64/`, etc.
+ *   3. NEVER delete or overwrite previous versions inside `Agent MCP/`!
+ *   4. Always hard-refresh (`Page.reload({ ignoreCache: true })`) all tabs at the end
+ *      and recursively verify all 18 persisted files across `<tag>/<os>/<arch>/`.
  *
  * Usage:
- *   node scripts/upload_cloud_drives.cjs --status --refresh
- *   node scripts/upload_cloud_drives.cjs --tag v3.5.8 --clean-old
- *   node scripts/upload_cloud_drives.cjs --tag v3.5.8 --drives quark,baidu,uc,139
+ *   node scripts/upload_cloud_drives.cjs --status --refresh --tag v3.5.11
+ *   node scripts/upload_cloud_drives.cjs --tag v3.5.11 --drives baidu,139
  */
 
 const fs = require('fs');
@@ -234,22 +232,18 @@ async function click139Breadcrumb(cdp, titleText) {
 }
 
 async function create139Folder(cdp, folderName) {
-  const btnPos = await cdp.send('Runtime.evaluate', {
+  const opened = await cdp.send('Runtime.evaluate', {
     returnByValue: true,
     expression: `(() => {
-      const el = Array.from(document.querySelectorAll('button, span, div'))
-        .find(e => e.children.length === 0 && (e.textContent || '').trim() === '新建文件夹' && e.getBoundingClientRect().width > 0);
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+      if (document.querySelector('input.new-input')) return true;
+      const btn = Array.from(document.querySelectorAll('.document_top_button_single, button, span, div'))
+        .find(e => (e.innerText || e.textContent || '').trim() === '新建文件夹' && e.getBoundingClientRect().width > 0);
+      if (!btn) return false;
+      btn.click();
+      return true;
     })()`,
   });
-  const pt = btnPos.result && btnPos.result.value;
-  if (!pt) return false;
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: pt.x, y: pt.y });
-  await sleep(100);
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
-  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pt.x, y: pt.y, button: 'left', clickCount: 1 });
+  if (!opened.result || !opened.result.value) return false;
   await sleep(900);
   await cdp.send('Runtime.evaluate', {
     expression: `(() => {
@@ -265,17 +259,16 @@ async function create139Folder(cdp, folderName) {
     })()`,
   });
   await sleep(300);
-  await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', windowsVirtualKeyCode: 13, code: 'Enter', key: 'Enter' });
-  await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', windowsVirtualKeyCode: 13, code: 'Enter', key: 'Enter' });
-  await sleep(400);
   await cdp.send('Runtime.evaluate', {
     expression: `(() => {
+      const checkImg = document.querySelector('.document_table_list_name_rename img');
+      if (checkImg) { checkImg.click(); return; }
       const ok = Array.from(document.querySelectorAll('button, span, div, i, img'))
         .find(e => e.children.length === 0 && ['确定', '确认'].includes((e.textContent || '').trim()) && e.getBoundingClientRect().width > 0);
       if (ok) ok.click();
     })()`,
   });
-  await sleep(1400);
+  await sleep(1800);
   return true;
 }
 
@@ -340,6 +333,7 @@ async function list139MainTableEntries(cdp) {
     returnByValue: true,
     expression: `(() => {
       const osSet = new Set(['windows', 'macos', 'linux', 'android', 'x64', 'arm64', 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'universal']);
+      const versionRe = /^v\\d+\\.\\d+\\.\\d+(?:[-+][\\w.-]+)?$/;
       const dirs = new Set();
       const files = new Set();
       for (const e of document.querySelectorAll('span, a, div')) {
@@ -348,7 +342,7 @@ async function list139MainTableEntries(cdp) {
         if (r.width <= 0 || r.height <= 0 || r.left <= 180 || r.left >= 750 || r.top <= 155) continue;
         const t = (e.textContent || '').trim();
         if (!t) continue;
-        if (osSet.has(t)) dirs.add(t);
+        if (osSet.has(t) || versionRe.test(t)) dirs.add(t);
         else if (/^AgentMCP-[\\w.-]+$|^SHA256SUMS\\.txt$/.test(t)) files.add(t);
       }
       return { dirs: Array.from(dirs).sort(), files: Array.from(files).sort() };
@@ -376,7 +370,30 @@ async function enter139AgentMcpFolder(cdp) {
   return crumbs.length === 2 && crumbs[0] === '全部' && crumbs[1] === 'Agent MCP';
 }
 
-async function fetchRecursiveTree(cdp, drive) {
+async function enter139VersionFolder(cdp, tag, { createIfMissing = false } = {}) {
+  let crumbs = await get139Breadcrumb(cdp);
+  if (crumbs.length === 3 && crumbs[0] === '全部' && crumbs[1] === 'Agent MCP' && crumbs[2] === tag) {
+    return true;
+  }
+  if (crumbs.includes('Agent MCP') && crumbs.includes(tag)) {
+    await click139Breadcrumb(cdp, tag);
+    crumbs = await get139Breadcrumb(cdp);
+    if (crumbs.length === 3 && crumbs[2] === tag) return true;
+  }
+  const okRoot = await enter139AgentMcpFolder(cdp);
+  if (!okRoot) return false;
+  const topTbl = await list139MainTableEntries(cdp);
+  if (!topTbl.dirs.includes(tag)) {
+    if (!createIfMissing) return false;
+    await create139Folder(cdp, tag);
+  }
+  const entered = await click139TableFolder(cdp, tag);
+  if (!entered) return false;
+  crumbs = await get139Breadcrumb(cdp);
+  return crumbs.length === 3 && crumbs[1] === 'Agent MCP' && crumbs[2] === tag;
+}
+
+async function fetchRecursiveTree(cdp, drive, tag = null) {
   if (drive.key === 'quark' || drive.key === 'uc') {
     const apiBase = drive.key === 'quark'
       ? 'https://drive-pc.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc'
@@ -434,17 +451,43 @@ async function fetchRecursiveTree(cdp, drive) {
     const inFolder = await enter139AgentMcpFolder(cdp);
     if (!inFolder) return { topEntries: [], files: [] };
     const topTbl = await list139MainTableEntries(cdp);
-    const osDirs = topTbl.dirs.filter((d) => EXPECTED_OS_DIRS.includes(d));
-    const flatFiles = topTbl.files;
     const topEntries = [
-      ...osDirs.map((d) => ({ name: d, dir: true })),
-      ...flatFiles.map((f) => ({ name: f, dir: false })),
+      ...topTbl.dirs.map((d) => ({ name: d, dir: true })),
+      ...topTbl.files.map((f) => ({ name: f, dir: false })),
     ];
-    if (osDirs.length === 0) {
-      return { topEntries, files: flatFiles };
+
+    const allFiles = [...topTbl.files];
+    if (tag && topTbl.dirs.includes(tag)) {
+      const enteredTag = await enter139VersionFolder(cdp, tag, { createIfMissing: false });
+      if (enteredTag) {
+        const tagTbl = await list139MainTableEntries(cdp);
+        const osDirs = tagTbl.dirs.filter((d) => EXPECTED_OS_DIRS.includes(d));
+        for (const osName of osDirs) {
+          await enter139VersionFolder(cdp, tag, { createIfMissing: false });
+          const enteredOs = await click139TableFolder(cdp, osName);
+          if (!enteredOs) continue;
+          const osTbl = await list139MainTableEntries(cdp);
+          for (const archName of osTbl.dirs) {
+            const enteredArch = await click139TableFolder(cdp, archName);
+            if (!enteredArch) continue;
+            const archTbl = await list139MainTableEntries(cdp);
+            for (const lf of archTbl.files) {
+              allFiles.push(`${tag}/${osName}/${archName}/${lf}`);
+            }
+            await click139Breadcrumb(cdp, osName);
+          }
+          await enter139VersionFolder(cdp, tag, { createIfMissing: false });
+        }
+        await enter139AgentMcpFolder(cdp);
+      }
+      return { topEntries, files: allFiles.sort() };
     }
 
-    const allFiles = [...flatFiles];
+    const osDirs = topTbl.dirs.filter((d) => EXPECTED_OS_DIRS.includes(d));
+    if (osDirs.length === 0) {
+      return { topEntries, files: allFiles };
+    }
+
     for (const osName of osDirs) {
       await enter139AgentMcpFolder(cdp);
       const enteredOs = await click139TableFolder(cdp, osName);
@@ -615,7 +658,8 @@ async function pasteDirectoriesViaClipboard(cdp, dirPaths) {
   return 'clipboardPaste(Ctrl+V folders)';
 }
 
-async function uploadStructuredFolders(cdp, drive, osDirPaths, methodPref = 'auto') {
+async function uploadStructuredFolders(cdp, drive, osDirPaths, tag, methodPref = 'auto') {
+  if (!tag) throw new Error('Version tag (e.g. v3.5.11) is required for versioned cloud-drive uploads!');
   await cdp.send('DOM.enable');
   await cdp.send('Page.enable');
   await cdp.send('Runtime.enable');
@@ -625,8 +669,9 @@ async function uploadStructuredFolders(cdp, drive, osDirPaths, methodPref = 'aut
     return await pasteDirectoriesViaClipboard(cdp, osDirPaths);
   }
 
-  // 2. Baidu: Create <os>/<arch> subfolders cleanly inside /Agent MCP + feed native <input type="file">
+  // 2. Baidu: Create /Agent MCP/<tag>/<os>/<arch> subfolders cleanly (NEVER deleting old versions) + feed native <input type="file">
   if (drive.key === 'baidu') {
+    const versionRemoteRoot = `/Agent MCP/${tag}`;
     const subdirs = [];
     for (const osDir of osDirPaths) {
       const osName = path.basename(osDir);
@@ -656,84 +701,75 @@ async function uploadStructuredFolders(cdp, drive, osDirPaths, methodPref = 'aut
             body,
           });
         }
+        await mkdir(${JSON.stringify(versionRemoteRoot)});
         for (const osName of ${JSON.stringify(osDirPaths.map((p) => path.basename(p)))}) {
-          await mkdir('/Agent MCP/' + osName);
+          await mkdir(${JSON.stringify(versionRemoteRoot + '/')} + osName);
         }
         for (const rel of ${JSON.stringify(subdirs.map((s) => s.rel))}) {
-          await mkdir('/Agent MCP/' + rel);
+          await mkdir(${JSON.stringify(versionRemoteRoot + '/')} + rel);
         }
       })()`,
     });
+    let uploadedCount = 0;
     for (const { rel, localDir } of subdirs) {
       const files = fs.readdirSync(localDir).map((f) => path.join(localDir, f)).filter((p) => fs.statSync(p).isFile());
-      const targetHashUrl = 'https://pan.baidu.com/disk/main#/index?category=all&path=' + encodeURIComponent('/Agent MCP/' + rel);
+      const remoteDir = `${versionRemoteRoot}/${rel}`;
+      const existingRes = await cdp.send('Runtime.evaluate', {
+        awaitPromise: true,
+        returnByValue: true,
+        expression: `(async () => {
+          const r = await fetch('/api/list?dir=' + encodeURIComponent(${JSON.stringify(remoteDir)}) + '&num=100&page=1&order=name&web=1', { credentials: 'include' });
+          const j = await r.json();
+          return (j.list || []).filter(x => x.isdir !== 1).map(x => x.server_filename);
+        })()`,
+      });
+      const existingNames = (existingRes.result && existingRes.result.value) || [];
+      const pendingFiles = files.filter((f) => !existingNames.includes(path.basename(f)));
+      console.log(`  [baidu] ${tag}/${rel}: existing=${existingNames.length}, pending=${pendingFiles.length}`);
+      if (pendingFiles.length === 0) continue;
+
+      const targetHashUrl = 'https://pan.baidu.com/disk/main#/index?category=all&path=' + encodeURIComponent(remoteDir);
       await cdp.send('Runtime.evaluate', { expression: `location.href = ${JSON.stringify(targetHashUrl)}` });
-      await sleep(2000);
+      await sleep(2200);
       const inp = await cdp.send('Runtime.evaluate', {
         returnByValue: false,
         expression: `document.querySelector('input[type="file"][name="html5uploader"]:not([webkitdirectory]):not([accept=".torrent"])')`,
       });
       if (inp.result && inp.result.objectId) {
-        await cdp.send('DOM.setFileInputFiles', { objectId: inp.result.objectId, files });
+        await cdp.send('DOM.setFileInputFiles', { objectId: inp.result.objectId, files: pendingFiles });
+        uploadedCount += pendingFiles.length;
       }
-      await sleep(1800);
+      await sleep(2200);
     }
     await cdp.send('Runtime.evaluate', {
-      expression: `location.href = 'https://pan.baidu.com/disk/main#/index?category=all&path=%2FAgent%20MCP'`,
+      expression: `location.href = ${JSON.stringify('https://pan.baidu.com/disk/main#/index?category=all&path=' + encodeURIComponent(versionRemoteRoot))}`,
     });
     await sleep(1500);
-    return `baiduSubfolderFileInput(${subdirs.length} subfolders)`;
+    return `baiduSubfolderFileInput(${tag}, ${uploadedCount} file(s) across ${subdirs.length} subfolders)`;
   }
 
-  // 3. China Mobile 139: Create folder skeleton via UploadFileBtn02 chooser + populate each <os>/<arch> via UploadFileBtn
+  // 3. China Mobile 139: Create/enter Agent MCP/<tag>, create <os>/<arch> subfolders, and populate via UploadFileBtn
   if (drive.key === '139') {
-    const okIn = await enter139AgentMcpFolder(cdp);
-    if (!okIn) throw new Error('139 tab is not inside Agent MCP folder!');
+    const okTag = await enter139VersionFolder(cdp, tag, { createIfMissing: true });
+    if (!okTag) throw new Error(`139 tab failed to enter Agent MCP/${tag} folder!`);
 
-    // Ensure top-level + arch folder skeleton exists via UploadFileBtn02 fileChooser intercept if missing
-    const existingTop = await list139MainTableEntries(cdp);
-    const missingOsDirs = osDirPaths.filter((p) => !existingTop.dirs.includes(path.basename(p)));
-    if (missingOsDirs.length > 0) {
-      await cdp.send('Page.setInterceptFileChooserDialog', { enabled: true });
-      for (const dirPath of missingOsDirs) {
-        const fcPromise = new Promise((resolve) => {
-          const timer = setTimeout(() => resolve(null), 3500);
-          const handler = (params) => {
-            clearTimeout(timer);
-            const arr = cdp.listeners.get('Page.fileChooserOpened') || [];
-            const idx = arr.indexOf(handler);
-            if (idx >= 0) arr.splice(idx, 1);
-            resolve(params);
-          };
-          cdp.on('Page.fileChooserOpened', handler);
-        });
-        await cdp.send('Runtime.evaluate', {
-          userGesture: true,
-          expression: `document.querySelector('input#UploadFileBtn02') && document.querySelector('input#UploadFileBtn02').click()`,
-        });
-        const fc = await fcPromise;
-        if (fc && fc.backendNodeId) {
-          await cdp.send('DOM.setFileInputFiles', { backendNodeId: fc.backendNodeId, files: [dirPath] });
-        }
-        await sleep(2800);
-      }
-      await cdp.send('Page.setInterceptFileChooserDialog', { enabled: false });
-      await sleep(1500);
-    }
-
-    // Walk each <os>/<arch> folder from Agent MCP root and pass real package files into UploadFileBtn
+    // Walk each <os>/<arch> folder inside Agent MCP/<tag> and pass real package files into UploadFileBtn
     let queuedCount = 0;
     for (const osDir of osDirPaths) {
       const osName = path.basename(osDir);
-      const okRoot = await enter139AgentMcpFolder(cdp);
-      if (!okRoot) throw new Error(`139 failed to return to Agent MCP before entering ${osName}`);
+      const okVer = await enter139VersionFolder(cdp, tag, { createIfMissing: true });
+      if (!okVer) throw new Error(`139 failed to return to Agent MCP/${tag} before entering ${osName}`);
 
+      const verEntries = await list139MainTableEntries(cdp);
+      if (!verEntries.dirs.includes(osName)) {
+        await create139Folder(cdp, osName);
+      }
       let enteredOs = await click139TableFolder(cdp, osName);
       if (!enteredOs) {
         await create139Folder(cdp, osName);
         enteredOs = await click139TableFolder(cdp, osName);
       }
-      if (!enteredOs) throw new Error(`139 failed to enter OS folder ${osName}`);
+      if (!enteredOs) throw new Error(`139 failed to enter OS folder ${tag}/${osName}`);
 
       for (const archName of fs.readdirSync(osDir)) {
         const localDir = path.join(osDir, archName);
@@ -745,11 +781,11 @@ async function uploadStructuredFolders(cdp, drive, osDirPaths, methodPref = 'aut
           await create139Folder(cdp, archName);
         }
         const enteredArch = await click139TableFolder(cdp, archName);
-        if (!enteredArch) throw new Error(`139 failed to enter arch folder ${osName}/${archName}`);
+        if (!enteredArch) throw new Error(`139 failed to enter arch folder ${tag}/${osName}/${archName}`);
 
         const existingLeaf = await list139MainTableEntries(cdp);
         const pendingFiles = files.filter((f) => !existingLeaf.files.includes(path.basename(f)));
-        console.log(`  [139] ${osName}/${archName}: existing=${existingLeaf.files.length}, pending=${pendingFiles.length}`);
+        console.log(`  [139] ${tag}/${osName}/${archName}: existing=${existingLeaf.files.length}, pending=${pendingFiles.length}`);
         if (pendingFiles.length > 0) {
           const inp = await cdp.send('Runtime.evaluate', {
             returnByValue: false,
@@ -765,8 +801,8 @@ async function uploadStructuredFolders(cdp, drive, osDirPaths, methodPref = 'aut
         await click139Breadcrumb(cdp, osName);
       }
     }
-    await enter139AgentMcpFolder(cdp);
-    return `139StructuredUpload(${queuedCount} files across 4 OS dirs)`;
+    await enter139VersionFolder(cdp, tag, { createIfMissing: false });
+    return `139StructuredUpload(${tag}, ${queuedCount} files across ${osDirPaths.length} OS dirs)`;
   }
 
   // 4. UC: Hover upload menu -> <input#ListHeader-list-doc webkitdirectory>
@@ -832,7 +868,7 @@ async function uploadStructuredFolders(cdp, drive, osDirPaths, methodPref = 'aut
   return await pasteDirectoriesViaClipboard(cdp, osDirPaths);
 }
 
-async function inspectDriveStatus(cdp, drive) {
+async function inspectDriveStatus(cdp, drive, tag = null) {
   await cdp.send('Page.bringToFront');
   await sleep(400);
   await cdp.send('DOM.enable');
@@ -857,7 +893,7 @@ async function inspectDriveStatus(cdp, drive) {
   })()`;
   const evalRes = await cdp.send('Runtime.evaluate', { expression: expr, returnByValue: true });
   const info = evalRes.result.value;
-  const tree = await fetchRecursiveTree(cdp, drive);
+  const tree = await fetchRecursiveTree(cdp, drive, tag);
   info.topEntries = tree.topEntries || [];
   info.files = tree.files || [];
   return info;
@@ -983,25 +1019,26 @@ async function main() {
       }
 
       if (opts.cleanOld && !opts.status) {
-        const removed = await cleanExistingEntriesInAgentMcp(cdp, drive);
-        console.log(`\n[${drive.key}] Cleaned ${removed} previous item(s) inside Agent MCP.`);
+        console.log(`\n[${drive.key}] Skipping --clean-old: versioned folder policy preserves previous releases inside Agent MCP.`);
       }
 
       if (opts.status) {
-        const info = await inspectDriveStatus(cdp, drive);
+        const info = await inspectDriveStatus(cdp, drive, opts.tag);
+        const tagPrefix = opts.tag ? `${opts.tag}/` : '';
+        const tagFiles = tagPrefix ? info.files.filter((f) => f.startsWith(tagPrefix)) : info.files;
         console.log(`\n[${drive.key}] ${drive.name}`);
         console.log(`  URL: ${info.href}`);
         console.log(`  loggedIn: ${info.loggedIn} | inAgentMcp: ${info.inAgentMcp}`);
         console.log(`  Top-level entries (${info.topEntries.length}): ${info.topEntries.map((e) => (e.dir ? e.name + '/' : e.name)).join(', ') || '(none)'}`);
-        console.log(`  Recursive files (${info.files.length}):`);
-        for (const f of info.files) {
+        console.log(`  Recursive files (total=${info.files.length}${tagPrefix ? `, ${opts.tag}=${tagFiles.length}` : ''}):`);
+        for (const f of tagPrefix ? tagFiles : info.files) {
           console.log(`    - ${f}`);
         }
         console.log(`  Progress/Status: ${info.progressMatches.join(' | ') || '(none)'}`);
         continue;
       }
 
-      const methodUsed = await uploadStructuredFolders(cdp, drive, osDirPaths, opts.method);
+      const methodUsed = await uploadStructuredFolders(cdp, drive, osDirPaths, opts.tag, opts.method);
       console.log(`\n[${drive.key}] ${drive.name}: UPLOAD TRIGGERED via ${methodUsed}`);
     } finally {
       if (drive.key === '139') {
