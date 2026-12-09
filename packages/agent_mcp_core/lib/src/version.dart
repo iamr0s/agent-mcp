@@ -102,6 +102,11 @@ List<Map<String, dynamic>> buildMcpServerIcons({
         'mimeType': 'image/svg+xml',
         'sizes': const ['64x64', 'any'],
       },
+      {
+        'src': appIconDataUri,
+        'mimeType': 'image/svg+xml',
+        'sizes': const ['64x64', 'any'],
+      },
     ];
   }
 
