@@ -565,7 +565,7 @@ class DashboardHandler {
     }
 
     if (apiPath == '/storage' && req.method == 'GET') {
-      return _json({'ok': true, 'stats': getStorageStats()});
+      return _json({'ok': true, 'stats': await getStorageStatsAsync()});
     }
 
     if (apiPath == '/storage/clean' && req.method == 'POST') {
@@ -576,8 +576,8 @@ class DashboardHandler {
       if (target == 'logs') {
         StructuredEventBus.instance.clearHistory();
       }
-      final res = cleanStorage(target);
-      res['stats'] = getStorageStats();
+      final res = await cleanStorageAsync(target);
+      res['stats'] = await getStorageStatsAsync();
       return _json(res);
     }
 
