@@ -1,5 +1,21 @@
 # Changelog
 
+## [v3.5.12] — Worker-Isolate FS Architecture & Anti-Freeze Hardening
+
+### 中文更新说明
+
+- **文件系统遍历与高开销 IO 全面下沉至后台 Worker Isolate（彻底根治大目录卡死）**：
+  - **`list_dir` / `glob_files` / `search_text`（纯 Dart 回退）/ `replace_text`**：桌面及原生平台通过不可变权限快照 `_FsAccessSnapshot` 将整棵递归遍历放入单次 `Isolate.run(...)` 后台执行，彻底解放主 Isolate 的 HTTP 服务（`/health`、`/mcp`、Dashboard）与 Flutter UI；新增统一遍历预算 `_FsWalkBudget`（15 秒超时、50,000 条目、5,000 目录安全上限），超限时优雅截断并给出原因；`glob_files`/`replace_text` 跳过无意义的 `lengthSync()`，`list_dir` 仅对最终输出的文件按需 stat；Android Shizuku/Root 桥接路径同步补齐预算与事件循环让出。
+  - **底层 `PrivFs` 原语异步化 / Isolate 隔离**：`PrivFs.stat` 改为真异步 `FileSystemEntity.type` + `FileStat.stat`；`PrivFs.listDir`、大文件（≥128 KB）的 `PrivFs.readText` 编码解码以及原生 `PrivFs.delete` / `move` / `copy`（含递归目录复制）全部迁入 `Isolate.run(...)`。
+  - **存储统计与清理异步化**：新增 `getStorageStatsAsync()` / `cleanStorageAsync()` 并在 `/storage`、`/storage/clean` 与控制台后端全面启用，避免大缓存目录扫描阻塞主线程。
+
+### English Release Notes
+
+- **Worker-Isolate Filesystem Traversal & Anti-Freeze Hardening**:
+  - **Single-Isolate Recursive FS Tools**: Offloaded `list_dir`, `glob_files`, `search_text` (pure-Dart fallback), and `replace_text` recursive walks into a single `Isolate.run(...)` worker using an immutable `_FsAccessSnapshot` and `_FsWalkBudget` (15s timeout, 50k entries, 5k dirs safety caps), keeping the main HTTP server and Flutter UI responsive even during massive NTFS traversals.
+  - **Async & Offloaded `PrivFs` Primitives**: Converted `PrivFs.stat` to true async I/O and offloaded `PrivFs.listDir`, large-file `PrivFs.readText` decoding (≥128 KB), and native `PrivFs.delete`/`move`/`copy` into `Isolate.run(...)`.
+  - **Non-Blocking Storage Stats & Cleanup**: Added `getStorageStatsAsync()` / `cleanStorageAsync()` and wired `/storage`, `/storage/clean`, and `ConsoleBackendIo` to avoid synchronous recursive walks on the main isolate.
+
 ## [v3.5.11] — Web MCP Icon & CORP Compliance, Compact `tools/list`, Strict `S256` PKCE & About Page Layout Fix
 
 ### 中文更新说明
