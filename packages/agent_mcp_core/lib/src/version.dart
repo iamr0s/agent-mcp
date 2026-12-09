@@ -83,11 +83,6 @@ List<Map<String, dynamic>> buildMcpServerIcons({
   if (hasHttpsBase) {
     return <Map<String, dynamic>>[
       {
-        'src': appIconDataUri,
-        'mimeType': 'image/svg+xml',
-        'sizes': const ['64x64', 'any'],
-      },
-      {
         'src': '$cleanBase/icon-128.png',
         'mimeType': 'image/png',
         'sizes': const ['128x128'],
@@ -104,6 +99,11 @@ List<Map<String, dynamic>> buildMcpServerIcons({
       },
       {
         'src': '$cleanBase/icon.svg',
+        'mimeType': 'image/svg+xml',
+        'sizes': const ['64x64', 'any'],
+      },
+      {
+        'src': appIconDataUri,
         'mimeType': 'image/svg+xml',
         'sizes': const ['64x64', 'any'],
       },
