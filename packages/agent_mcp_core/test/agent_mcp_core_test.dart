@@ -1756,7 +1756,7 @@ void main() {
       );
       expect(asMetaResp.statusCode, equals(200));
       final asMeta = jsonDecode(asMetaResp.body) as Map<String, dynamic>;
-      expect(asMeta['logo_uri'], equals('$mainBase/icon-192.png'));
+      expect(asMeta.containsKey('logo_uri'), isFalse);
       expect(asMeta['authorization_response_iss_parameter_supported'], isTrue);
       expect(asMeta['client_id_metadata_document_supported'], isTrue);
 
@@ -2538,11 +2538,11 @@ void main() {
     expect(mp.lines.first, contains('line truncated'));
     expect(mp.lines.last, equals('short_line'));
 
-    // Verify HTTPS icons lead with same-origin HTTPS PNGs + compact SVG data: fallback (<2KB)
+    // Verify HTTPS icons lead with compact SVG data: URI followed by same-origin HTTPS PNGs (<2.5KB)
     // and compact tool icons avoid repeating 7KB base64 across 22 tools.
     final httpsIcons = buildMcpServerIcons(baseUrl: 'https://mcp.example.com');
-    expect(httpsIcons.first['src'], equals('https://mcp.example.com/icon-128.png'));
-    expect(httpsIcons.last['src'], startsWith('data:image/svg+xml;base64,'));
+    expect(httpsIcons.first['src'], startsWith('data:image/svg+xml;base64,'));
+    expect(httpsIcons[1]['src'], equals('https://mcp.example.com/icon-128.png'));
     expect(jsonEncode(httpsIcons).length, lessThan(2500));
     final httpsToolIcons = buildMcpServerIcons(baseUrl: 'https://mcp.example.com', compact: true);
     expect(httpsToolIcons.length, equals(1));

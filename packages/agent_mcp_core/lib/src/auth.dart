@@ -600,7 +600,6 @@ class LocalOAuthProvider {
       return _jsonResp(200, {
         'resource': '$base/mcp',
         'resource_name': serverName,
-        'logo_uri': '$base/icon-192.png',
         'authorization_servers': [base],
         'scopes_supported': ['mcp'],
         'bearer_methods_supported': ['header'],
@@ -614,7 +613,6 @@ class LocalOAuthProvider {
       return _jsonResp(200, {
         'issuer': base,
         'service_documentation': 'https://github.com/iamr0s/agent-mcp',
-        'logo_uri': '$base/icon-192.png',
         'authorization_endpoint': '$base/authorize',
         'token_endpoint': '$base/token',
         'registration_endpoint': '$base/register',
